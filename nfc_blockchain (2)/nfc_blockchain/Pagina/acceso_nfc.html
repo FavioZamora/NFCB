@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Acceso NFC Avanzado</title>
+<style>
+body { font-family:sans-serif; background:#f4f7f6; padding-top:50px; text-align:center; }
+.container { max-width:420px; margin:0 auto; padding:30px; background:#fff; border-radius:12px; box-shadow:0 4px 12px rgba(0,0,0,0.1); }
+h1 { color:#000; margin-bottom:10px; }
+.grupo-formulario { margin-bottom:18px; text-align:left; }
+.grupo-formulario label { display:block; margin-bottom:6px; font-weight:700; color:#555; }
+.grupo-formulario input { width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; box-sizing:border-box; }
+.btn-primary { background:#28a745; color:#fff; padding:10px 15px; border:none; border-radius:6px; cursor:pointer; width:100%; font-size:1.05em; }
+.status { margin:10px 0; padding:8px; border-radius:6px; }
+.status.ok { background:#e6ffed; color:#116622; border:1px solid #b7f0c6; }
+.status.warn { background:#fff6e6; color:#7a5200; border:1px solid #f3d9b0; }
+.status.err { background:#ffe6e6; color:#8b1a1a; border:1px solid #f0b6b6; }
+</style>
+</head>
+<body>
+<header><h1>🔑 Control de Acceso NFC Avanzado</h1></header>
+<main>
+<div class="container">
+<h2>Ingreso de Credenciales</h2>
+<form id="loginForm" autocomplete="off">
+<div class="grupo-formulario">
+<label for="nfc_id">ID de Tarjeta / Usuario:</label>
+<input type="text" id="nfc_id" placeholder="Acerca la tarjeta..." readonly>
+</div>
+<div class="grupo-formulario">
+<label for="pin">Código PIN:</label>
+<input type="password" id="pin" maxlength="4" required>
+</div>
+<div id="status" class="status warn">Esperando tarjeta...</div>
+<button type="submit" class="btn-primary">Iniciar Sesión</button>
+</form>
+<p style="margin-top:18px;"><a href="/nfc_blockchain/Pagina/Home.html">Volver al Inicio</a></p>
+<div>
+<h3>Log de accesos:</h3>
+<ul id="log"></ul>
+</div>
+</div>
+</main>
+<footer><p>&copy; Proyecto de Seguridad NFC</p></footer>
+
+<script>
+// Lista de usuarios con múltiples UIDs
+const usuarios = [
+  { nombre: "Favio", uids: ["04AABBCCDD","04BBCCDD11"], pin:"1234" },
+  { nombre: "Maria", uids: ["04EEFF0011"], pin:"5678" }
+];
+
+const nfcInput = document.getElementById('nfc_id');
+const pinInput = document.getElementById('pin');
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+
+let intentos = 0;
+let bloqueado = false;
+
+// Mostrar mensajes de estado
+function setStatus(text, cls='warn'){
+  statusEl.textContent = text;
+  statusEl.className = 'status ' + cls;
+}
+
+// Registrar log en pantalla
+function registrarLog(uid, usuario, resultado){
+  const li = document.createElement('li');
+  li.textContent = `${new Date().toLocaleTimeString()} - UID: ${uid} - Usuario: ${usuario || "Desconocido"} - ${resultado}`;
+  logEl.prepend(li);
+}
+
+// Conexión WebSocket al servidor Python
+function startWebSocket(){
+  const ws = new WebSocket('ws://localhost:8000');
+  ws.onopen = () => setStatus('✅ Conectado al lector local', 'ok');
+  ws.onmessage = msg => {
+    try{
+      const data = JSON.parse(msg.data);
+      if(data.uid){
+        nfcInput.value = data.uid.trim().toUpperCase();
+        setStatus('🎫 Tarjeta detectada: ' + data.uid, 'ok');
+      }
+    }catch(e){ console.error('WS parse error', e); }
+  };
+  ws.onerror = err => setStatus('❌ No se pudo conectar al lector local', 'err');
+  ws.onclose = () => setStatus('⚠️ Conexión con lector local cerrada', 'warn');
+}
+
+// Validación de acceso al enviar formulario
+document.getElementById('loginForm').addEventListener('submit', function(e){
+  e.preventDefault();
+
+  if(bloqueado){
+    setStatus('❌ Sistema bloqueado temporalmente', 'err');
+    return;
+  }
+
+  const uid = nfcInput.value.trim().toUpperCase();
+  const pin = pinInput.value.trim();
+  console.log("Intento con UID:", uid, "PIN:", pin);
+
+  const usuarioObj = usuarios.find(u => u.uids.some(u2 => u2.trim().toUpperCase() === uid));
+
+  if(usuarioObj && usuarioObj.pin === pin){
+    setStatus('✅ Acceso permitido - Bienvenido ' + usuarioObj.nombre, 'ok');
+    registrarLog(uid, usuarioObj.nombre, 'Permitido');
+    intentos = 0; // reset intentos
+  } else {
+    intentos++;
+    setStatus('❌ Acceso denegado', 'err');
+    registrarLog(uid, usuarioObj ? usuarioObj.nombre : null, 'Denegado');
+    if(intentos >= 3){
+      bloqueado = true;
+      setStatus('❌ Sistema bloqueado por 30s', 'err');
+      setTimeout(()=>{
+        bloqueado=false; 
+        intentos=0; 
+        setStatus('Esperando tarjeta...', 'warn'); 
+      }, 30000);
+    }
+  }
+});
+
+// Inicializa WebSocket al cargar la página
+document.addEventListener('DOMContentLoaded', startWebSocket);
+</script>
+</body>
+</html>

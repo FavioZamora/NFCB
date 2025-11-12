@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Registro de Usuario NFC</title>
+<style>
+  body { font-family: sans-serif; background: #f4f7f6; color: #333; padding: 40px 0; }
+  .container { max-width: 500px; margin: auto; background: #fff; padding: 28px; border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.08); }
+  h1 { text-align:center; margin-bottom:20px; }
+  label { display:block; margin-bottom:6px; font-weight:700; }
+  input, select { width:100%; padding:10px; margin-bottom:12px; border:1px solid #ccc; border-radius:6px; }
+  .btn { background:#007bff; color:#fff; padding:10px; border:none; border-radius:6px; cursor:pointer; width:100%; font-size:1.02em; }
+  .btn:disabled { opacity:0.6; cursor:not-allowed; }
+  .msg { padding:10px; border-radius:6px; margin-bottom:12px; }
+  .ok { background:#e9f7ef; color:#1b6f3a; border:1px solid #c8efd1; }
+  .err { background:#ffe6e6; color:#8b1a1a; border:1px solid #f0b6b6; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>Registro de Usuario NFC</h1>
+  <div id="status" class="msg err">Inicializando NFC...</div>
+
+  <form id="regForm">
+    <label>UID de Tarjeta NFC:</label>
+    <input type="text" id="nfc_id" readonly placeholder="Acerca la tarjeta...">
+
+    <label>Nombre completo:</label>
+    <input type="text" id="full_name" required>
+
+    <label>Usuario:</label>
+    <input type="text" id="username" required>
+
+    <label>Departamento:</label>
+    <select id="department">
+      <option value="IT">IT</option>
+      <option value="Seguridad">Seguridad</option>
+      <option value="RRHH">RRHH</option>
+      <option value="Ventas">Ventas</option>
+    </select>
+
+    <label>Nivel de seguridad:</label>
+    <select id="security_level">
+      <option value="1">1 - Bajo</option>
+      <option value="2">2 - Medio</option>
+      <option value="3">3 - Alto</option>
+    </select>
+
+    <label>¿Administrador?</label>
+    <select id="is_admin">
+      <option value="0">No</option>
+      <option value="1">Sí</option>
+    </select>
+
+    <label>PIN inicial (4 dígitos):</label>
+    <input type="password" id="pin" maxlength="4" pattern="\d{4}" required value="0000">
+
+    <button type="submit" class="btn" disabled>Registrar Usuario</button>
+  </form>
+
+  <div id="msg"></div>
+</div>
+
+<script>
+const nfcInput = document.getElementById('nfc_id');
+const submitBtn = document.querySelector('button');
+const statusEl = document.getElementById('status');
+const msgEl = document.getElementById('msg');
+
+function setStatus(text, cls) {
+  statusEl.textContent = text;
+  statusEl.className = 'msg ' + cls;
+}
+
+function checkEnableSubmit() {
+  const uid = nfcInput.value.trim();
+  const name = document.getElementById('full_name').value.trim();
+  const user = document.getElementById('username').value.trim();
+  const pin = document.getElementById('pin').value.trim();
+  submitBtn.disabled = !(uid && name && user && /^\d{4}$/.test(pin));
+}
+
+// ------------------------
+// Intentar Web NFC
+// ------------------------
+async function initWebNFC() {
+  if ("NDEFReader" in window) {
+    try {
+      const ndef = new NDEFReader();
+      await ndef.scan();
+      setStatus("📳 Esperando tarjeta NFC (Web NFC)...", "ok");
+      ndef.onreading = event => {
+        const uid = Array.from(event.serialNumber || []).map(c => c.toString(16).padStart(2,'0')).join('').toUpperCase();
+        nfcInput.value = uid;
+        setStatus('Tarjeta detectada: ' + uid, 'ok');
+        checkEnableSubmit();
+      };
+      ndef.onreadingerror = () => setStatus("❌ Error al leer NFC", "err");
+    } catch(e) {
+      console.error(e);
+      setStatus("❌ No se pudo iniciar Web NFC, usando WebSocket", "err");
+      initWS();
+    }
+  } else {
+    setStatus("⚠️ Web NFC no disponible, usando WebSocket", "err");
+    initWS();
+  }
+}
+
+// ------------------------
+// WebSocket fallback
+// ------------------------
+const WS_URL ='ws://localhost:3000';
+let ws;
+
+function initWS() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => setStatus('Conectado a lector NFC', 'ok');
+  ws.onmessage = evt => {
+    try {
+      const data = JSON.parse(evt.data);
+      if (data.uid) {
+        nfcInput.value = data.uid;
+        setStatus('Tarjeta detectada: ' + data.uid, 'ok');
+        checkEnableSubmit();
+      }
+    } catch(e) { console.error(e); }
+  };
+  ws.onclose = () => setStatus('⚠️ Conexión NFC cerrada, reconectando...', 'err');
+  ws.onerror = () => setStatus('❌ No se pudo conectar al lector NFC', 'err');
+}
+
+// ------------------------
+// Habilitar submit al llenar campos
+// ------------------------
+document.getElementById('full_name').addEventListener('input', checkEnableSubmit);
+document.getElementById('username').addEventListener('input', checkEnableSubmit);
+document.getElementById('pin').addEventListener('input', checkEnableSubmit);
+
+// ------------------------
+// Enviar formulario vía fetch
+// ------------------------
+document.getElementById('regForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const payload = {
+    nfc_id: nfcInput.value,
+    full_name: document.getElementById('full_name').value,
+    username: document.getElementById('username').value,
+    department: document.getElementById('department').value,
+    security_level: parseInt(document.getElementById('security_level').value),
+    is_admin: document.getElementById('is_admin').value === '1',
+    pin: document.getElementById('pin').value
+  };
+
+  try {
+    const res = await fetch("/register_user", {
+      method: "POST",
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.success) {
+      msgEl.textContent = data.msg;
+      msgEl.className = 'msg ok';
+      submitBtn.disabled = true;
+    } else {
+      msgEl.textContent = data.msg;
+      msgEl.className = 'msg err';
+    }
+  } catch(err) {
+    msgEl.textContent = "❌ Error de conexión al servidor";
+    msgEl.className = 'msg err';
+  }
+});
+
+// ------------------------
+// Iniciar NFC
+// ------------------------
+initWebNFC();
+</script>
+
+</body>
+</html>
